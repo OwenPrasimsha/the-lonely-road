@@ -118,8 +118,10 @@ export class ArcadeVehicle {
     // --- vertical motion
     if (this.grounded) {
       const required = (groundY - this.y) / dt;
-      if (required < this.vy - g * dt - c.groundStickTolerance) {
-        this.grounded = false; // the ground fell away faster than gravity: we're flying
+      // the ground falls away faster than gravity can pull the car down: we're flying
+      const overCrest = onRoad && -q.curvature * this.speed * this.speed > g;
+      if (overCrest || required < this.vy - g * dt - c.groundStickTolerance) {
+        this.grounded = false;
         this.airTime = 0;
         this.vy -= g * dt;
         this.y += this.vy * dt;
@@ -133,7 +135,8 @@ export class ArcadeVehicle {
       this.y += this.vy * dt;
       this.airTime += dt;
       if (this.y <= groundY) {
-        const impact = -this.vy;
+        // speed into the surface: landing along a downslope is soft, into a climb is hard
+        const impact = (onRoad ? q.grade * this.speed : 0) - this.vy;
         this.y = groundY;
         this.vy = onRoad ? q.grade * this.speed : 0;
         this.grounded = true;

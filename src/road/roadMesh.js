@@ -3,31 +3,81 @@ import { PALETTE } from '../palette.js';
 
 const TEX_REPEAT = 12; // metres of road per texture tile
 
-/** Asphalt texture with edge lines and a dashed centre line, drawn on a canvas. */
-function createRoadTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 512;
-  const g = c.getContext('2d');
-  g.fillStyle = '#' + new THREE.Color(PALETTE.asphalt).getHexString();
-  g.fillRect(0, 0, c.width, c.height);
-  // grain
-  for (let i = 0; i < 2600; i++) {
-    const v = 40 + Math.random() * 40;
-    g.fillStyle = `rgba(${v + 20},${v},${v + 8},0.35)`;
-    g.fillRect(Math.random() * c.width, Math.random() * c.height, 2, 2);
+/** Asphalt with aggregate, worn wheel tracks, cracks and painted lines. Returns colour + bump maps. */
+function createRoadTextures() {
+  const W = 512;
+  const H = 1024;
+  const layer = (fill) => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    g.fillStyle = fill;
+    g.fillRect(0, 0, W, H);
+    return g;
+  };
+  const color = layer('#' + new THREE.Color(PALETTE.asphalt).getHexString());
+  const bump = layer('#808080');
+  const rnd = Math.random;
+  // tyre-polished tracks, two per lane
+  for (const u of [0.15, 0.36, 0.64, 0.85]) {
+    const x = u * W;
+    const grad = color.createLinearGradient(x - 34, 0, x + 34, 0);
+    grad.addColorStop(0, 'rgba(18,14,18,0)');
+    grad.addColorStop(0.5, 'rgba(18,14,18,0.4)');
+    grad.addColorStop(1, 'rgba(18,14,18,0)');
+    color.fillStyle = grad;
+    color.fillRect(x - 34, 0, 68, H);
   }
-  const line = '#' + new THREE.Color(PALETTE.roadLine).getHexString();
-  g.fillStyle = line;
-  g.fillRect(14, 0, 8, c.height);
-  g.fillRect(c.width - 22, 0, 8, c.height);
-  g.fillRect(c.width / 2 - 4, 0, 8, c.height * 0.5);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
+  // painted lines sit under the grain so they look worn
+  color.fillStyle = '#' + new THREE.Color(PALETTE.roadLine).getHexString();
+  for (const [x, h] of [[28, H], [W - 44, H], [W / 2 - 8, H / 2]]) color.fillRect(x, 0, 16, h);
+  // aggregate
+  for (let i = 0; i < 26000; i++) {
+    const x = rnd() * W;
+    const y = rnd() * H;
+    const r = 1 + rnd() * 1.6;
+    const v = rnd();
+    color.fillStyle = v > 0.55 ? `rgba(150,132,128,${0.1 + rnd() * 0.22})` : `rgba(16,12,16,${0.15 + rnd() * 0.3})`;
+    color.fillRect(x, y, r, r);
+    const b = Math.round(90 + v * 110);
+    bump.fillStyle = `rgb(${b},${b},${b})`;
+    bump.fillRect(x, y, r, r);
+  }
+  // cracks
+  for (let i = 0; i < 7; i++) {
+    let x = rnd() * W;
+    let y = 60 + rnd() * (H - 260);
+    for (const g of [color, bump]) {
+      g.beginPath();
+      g.moveTo(x, y);
+    }
+    for (let k = 0; k < 12; k++) {
+      x += (rnd() - 0.5) * 34;
+      y += rnd() * 16;
+      color.lineTo(x, y);
+      bump.lineTo(x, y);
+    }
+    color.strokeStyle = 'rgba(12,9,12,0.75)';
+    bump.strokeStyle = '#202020';
+    color.lineWidth = bump.lineWidth = 1.6;
+    color.stroke();
+    bump.stroke();
+  }
+  // sand blown over the edges
+  for (let i = 0; i < 5000; i++) {
+    const d = rnd() ** 3 * 60;
+    color.fillStyle = `rgba(214,138,84,${0.1 + rnd() * 0.3})`;
+    color.fillRect(rnd() < 0.5 ? d : W - d, rnd() * H, 2, 2);
+  }
+  const [map, bumpMap] = [color, bump].map((g) => {
+    const tex = new THREE.CanvasTexture(g.canvas);
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 8;
+    return tex;
+  });
+  map.colorSpace = THREE.SRGBColorSpace;
+  return { map, bumpMap };
 }
 
 function edgePoints(p) {
@@ -38,7 +88,7 @@ function edgePoints(p) {
 }
 
 /** Road surface (textured ribbon) + side walls dropping to the ground/canyon. */
-export function createRoadMesh(road) {
+export function createRoadMesh(road, models, ground) {
   const S = road.samples;
   const group = new THREE.Group();
 
@@ -64,31 +114,15 @@ export function createRoadMesh(road) {
   surf.computeVertexNormals();
   const surface = new THREE.Mesh(
     surf,
-    new THREE.MeshStandardMaterial({ map: createRoadTexture(), roughness: 0.95, metalness: 0 }),
+    new THREE.MeshStandardMaterial({ ...createRoadTextures(), bumpScale: 0.7, roughness: 0.85, metalness: 0 }),
   );
   surface.receiveShadow = true;
   group.add(surface);
 
-  // --- side walls (and ledge faces in the waterfall)
+  // --- side walls: bare rock under the road edge
   const wp = [];
-  const wc = [];
-  const top = new THREE.Color(PALETTE.roadEdge);
-  const bottom = new THREE.Color(PALETTE.canyonDeep);
-  const pushQuad = (ax, ay, az, bx, by, bz, depthA, depthB) => {
-    // quad from top edge a→b down by depth
-    const verts = [
-      [ax, ay, az, top],
-      [bx, by, bz, top],
-      [ax, ay - depthA, az, bottom],
-      [bx, by, bz, top],
-      [bx, by - depthB, bz, bottom],
-      [ax, ay - depthA, az, bottom],
-    ];
-    for (const [x, y, z, col] of verts) {
-      wp.push(x, y, z);
-      wc.push(col.r, col.g, col.b);
-    }
-  };
+  const pushQuad = (ax, ay, az, bx, by, bz, depthA, depthB) =>
+    wp.push(ax, ay, az, bx, by, bz, ax, ay - depthA, az, bx, by, bz, bx, by - depthB, bz, ax, ay - depthA, az);
   for (let i = 1; i < S.length; i++) {
     const a = S[i - 1];
     const b = S[i];
@@ -100,22 +134,21 @@ export function createRoadMesh(road) {
     pushQuad(eb.rx, b.y, eb.rz, ea.rx, a.y, ea.rz, db, da); // right wall
   }
   const walls = new THREE.BufferGeometry();
+  const count = wp.length / 3;
   walls.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
-  walls.setAttribute('color', new THREE.Float32BufferAttribute(wc, 3));
+  walls.setAttribute('color', new THREE.BufferAttribute(new Float32Array(wp.length).fill(1), 3));
+  walls.setAttribute('rock', new THREE.BufferAttribute(new Float32Array(count).fill(1), 1));
   walls.computeVertexNormals();
-  const wallMesh = new THREE.Mesh(
-    walls,
-    new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, side: THREE.DoubleSide }),
-  );
+  const wallMesh = new THREE.Mesh(walls, ground);
   wallMesh.receiveShadow = true;
   wallMesh.castShadow = true;
   group.add(wallMesh);
 
-  group.add(createFinishLine(road));
+  group.add(createFinishLine(road, models));
   return group;
 }
 
-function createFinishLine(road) {
+function createFinishLine(road, models) {
   const p = road.samples[road.finishIndex];
   const g = new THREE.Group();
   g.position.set(p.x, p.y, p.z);
@@ -139,34 +172,18 @@ function createFinishLine(road) {
   strip.receiveShadow = true;
   g.add(strip);
 
-  // arch: two posts + banner
-  const postMat = new THREE.MeshStandardMaterial({ color: PALETTE.carTrim, flatShading: true });
+  // arch from finish.glb: a post on each side, the beam stretched between them, the sign in the middle
   const half = p.width / 2 + 0.8;
   for (const side of [-1, 1]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6, 0.4), postMat);
-    post.position.set(side * half, 3, 0);
-    post.castShadow = true;
+    const post = models.FinishPost.clone();
+    post.position.x = side * half;
     g.add(post);
   }
-  const bc = document.createElement('canvas');
-  bc.width = 512;
-  bc.height = 96;
-  const b = bc.getContext('2d');
-  b.fillStyle = '#c4462f';
-  b.fillRect(0, 0, 512, 96);
-  b.fillStyle = '#f5efe0';
-  b.font = 'bold 64px system-ui, sans-serif';
-  b.textAlign = 'center';
-  b.textBaseline = 'middle';
-  b.fillText('FINISH', 256, 52);
-  const btex = new THREE.CanvasTexture(bc);
-  btex.colorSpace = THREE.SRGBColorSpace;
-  const banner = new THREE.Mesh(
-    new THREE.BoxGeometry(half * 2 + 0.4, 1.2, 0.2),
-    [postMat, postMat, postMat, postMat, new THREE.MeshStandardMaterial({ map: btex }), new THREE.MeshStandardMaterial({ map: btex })],
-  );
-  banner.position.y = 5.6;
-  banner.castShadow = true;
-  g.add(banner);
+  const beam = models.FinishBeam.clone();
+  beam.position.y = 5.9;
+  beam.scale.x = half * 2;
+  const sign = models.FinishSign.clone();
+  sign.position.y = 5.9;
+  g.add(beam, sign);
   return g;
 }

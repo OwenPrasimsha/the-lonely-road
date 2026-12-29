@@ -1,3 +1,5 @@
+import { CAR_LAYOUT } from './car/layout.js';
+
 /**
  * Every tunable number lives here. Level layouts (src/levels.js) read their
  * difficulty values from this file, so balancing never means touching logic.
@@ -16,7 +18,7 @@ export const CONFIG = {
     steerRelease: 7, // how fast it re-centres
     grip: 9, // how quickly velocity aligns with the car's heading
     airControl: 0.45, // fraction of steering available while airborne
-    wheelRadius: 0.38,
+    wheelRadius: CAR_LAYOUT.wheelRadius,
     groundStickTolerance: 2, // m/s of "glue" before the car leaves the ground over a crest
     maxVisualRoll: 0.09, // body lean in corners (radians)
     rollFactor: 0.006,
@@ -35,23 +37,21 @@ export const CONFIG = {
   level1: {
     speed: 25, // m/s (~90 km/h)
     roadWidth: 14,
-    length: 330,
-    drift: 0.006, // rad/s the car creeps to the right, Desert Bus style
+    length: 150, // the finish arch is visible from the start line
+    drift: 0.002, // rad/s the car creeps to the right: too little to leave the road
   },
 
   level2: {
     speed: 29, // m/s (~104 km/h)
     roadWidth: 9,
     curveWidth: 7,
-    waterfallWidth: 4.8,
+    rangeWidth: 6,
     finalCurveWidth: 6,
     curveSharpness: 1.15, // multiplies every curve angle
     downhillGrade: 0.07, // drop per metre on the S-curve descent
-    dropSteps: 8,
-    dropHeight: 3.2, // height of each ledge in the waterfall
-    stepLength: 34,
-    lipHeight: 0.5, // little ramp at the end of each ledge that launches the car
-    lipLength: 5,
+    curveWave: 6, // depth of the dips inside the S-curves (m)
+    hillScale: 1, // multiplies every climb and descent in the mountain range
+    mountains: 70, // height of the peaks around the road (m)
     drift: 0,
   },
 
@@ -80,9 +80,10 @@ export const CONFIG = {
 
   world: {
     terrainMargin: 260, // sand generated this far around the road (m)
-    terrainSpacing: 6, // grid resolution of the terrain (m)
-    propSpacing: 9, // average metres of road between roadside props
+    terrainSpacing: 4, // grid resolution of the terrain (m)
+    propSpacing: 5, // average metres of road between roadside props
     poleSpacing: 45,
+    markerSpacing: 16, // metres between reflector posts along the road edge
     seed: 1337,
   },
 };

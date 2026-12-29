@@ -9,11 +9,13 @@ const smoothstep = (a, b, x) => {
 
 /**
  * Desert height field derived from the road: flat under the road, rolling
- * dunes further out, and a canyon wherever a road section has `sink`.
+ * dunes further out, a canyon wherever a road section has `sink`, and
+ * optionally a mountain range (`mountains` = peak height in metres).
  */
 export class TerrainField {
-  constructor(road) {
+  constructor(road, mountains = 0) {
     this.road = road;
+    this.mountains = mountains;
     this.S = road.samples;
   }
 
@@ -52,12 +54,17 @@ export class TerrainField {
     const canyonWall = 1 - 0.55 * smoothstep(edge + 12, edge + 120, dist);
     const canyon = depth * (1 - smoothstep(edge + 4, edge + 70, dist));
     let h = p.y - 0.15 - p.sink * canyonWall + rise * Math.max(dunes, -2) * (1 - 0.6 * depth);
+    if (this.mountains) {
+      // ridged noise: sharp crests, wide valleys; starts well clear of the road
+      const ridge = 1 - Math.abs(fbm(x * 0.009 + 40, z * 0.009, 4) * 2 - 1);
+      h += ridge ** 2.2 * this.mountains * smoothstep(edge + 22, edge + 170, dist);
+    }
     if (dist < edge + 1) h = Math.min(h, p.y - 0.6 - p.sink);
     return { h, canyon };
   }
 }
 
-export function createTerrainMesh(field, cfg) {
+export function createTerrainMesh(field, cfg, material) {
   const S = field.S;
   let minX = Infinity;
   let maxX = -Infinity;
@@ -91,46 +98,42 @@ export function createTerrainMesh(field, cfg) {
       canyons[j * (nx + 1) + i] = r.canyon;
     }
 
-  // Non-indexed triangles with per-face colour = crisp low-poly facets.
-  const pos = new Float32Array(nx * nz * 18);
-  const col = new Float32Array(nx * nz * 18);
-  let o = 0;
-  const vert = (i, j) => {
-    const k = j * (nx + 1) + i;
-    return [x0 + i * step, heights[k], z0 + j * step, canyons[k]];
-  };
-  const face = (a, b, c) => {
-    const avgH = (a[1] + b[1] + c[1]) / 3;
-    const cy = (a[3] + b[3] + c[3]) / 3;
-    const n = fbm(a[0] * 0.05, a[2] * 0.05, 1);
-    tmp.copy(sandDark).lerp(sand, n).lerp(sandLight, Math.max(0, n - 0.6));
-    tmp.lerp(canyonCol, Math.min(1, cy * 1.2));
-    for (const v of [a, b, c]) {
-      pos[o] = v[0];
-      pos[o + 1] = v[1];
-      pos[o + 2] = v[2];
-      col[o] = tmp.r;
-      col[o + 1] = tmp.g;
-      col[o + 2] = tmp.b;
-      o += 3;
+  const W = nx + 1;
+  const count = W * (nz + 1);
+  const pos = new Float32Array(count * 3);
+  const col = new Float32Array(count * 3);
+  const rock = new Float32Array(count);
+  const at = (i, j) => heights[Math.min(nz, Math.max(0, j)) * W + Math.min(nx, Math.max(0, i))];
+  for (let j = 0; j <= nz; j++)
+    for (let i = 0; i <= nx; i++) {
+      const k = j * W + i;
+      const x = x0 + i * step;
+      const z = z0 + j * step;
+      pos.set([x, heights[k], z], k * 3);
+      const n = fbm(x * 0.05, z * 0.05, 2);
+      tmp.copy(sandDark).lerp(sand, n).lerp(sandLight, Math.max(0, n - 0.5));
+      tmp.lerp(canyonCol, Math.min(1, canyons[k] * 1.2));
+      col.set([tmp.r, tmp.g, tmp.b], k * 3);
+      // sand can't rest on steep faces: show rock there
+      const slope = Math.hypot(at(i + 1, j) - at(i - 1, j), at(i, j + 1) - at(i, j - 1)) / (2 * step);
+      rock[k] = smoothstep(0.35, 0.85, slope);
     }
-    return avgH;
-  };
+  const idx = new Uint32Array(nx * nz * 6);
+  let o = 0;
   for (let j = 0; j < nz; j++)
     for (let i = 0; i < nx; i++) {
-      const a = vert(i, j);
-      const b = vert(i + 1, j);
-      const c = vert(i, j + 1);
-      const d = vert(i + 1, j + 1);
-      face(a, c, b);
-      face(b, c, d);
+      const a = j * W + i;
+      idx.set([a, a + W, a + 1, a + 1, a + W, a + W + 1], o);
+      o += 6;
     }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('rock', new THREE.BufferAttribute(rock, 1));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
+  const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
   return mesh;
 }

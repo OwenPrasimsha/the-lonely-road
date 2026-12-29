@@ -7,10 +7,11 @@ import { CONFIG } from './config.js';
  *   straight  { length }
  *   slope     { length, grade }            grade = rise per metre (negative = downhill)
  *   curve     { length, angle, grade? }    angle in degrees, positive = right turn
- *   drop      { steps, stepLength, stepHeight, lipHeight, lipLength }
- *                                          "waterfall": flat ledges, each ending in a small lip
+ *   hills     { legs: [{ length, rise, angle? }] }
+ *                                          mountain range: each leg eases up (+rise) or down (-rise)
  *
  * Optional on any segment
+ *   wave   { count, depth } dips added on top of the grade: down first, then back up
  *   width  road width (blends in over the first metres of the segment)
  *   sink   how far the ground sits below the road (> CONFIG.fail.elevatedSink = canyon, no sand)
  *
@@ -22,6 +23,8 @@ export function getLevels() {
   const L2 = CONFIG.level2;
   const sharp = L2.curveSharpness;
   const g = -L2.downhillGrade;
+  const dip = { count: 1, depth: L2.curveWave };
+  const leg = (length, rise, angle = 0) => ({ length, rise: rise * L2.hillScale, angle });
 
   return [
     {
@@ -38,32 +41,41 @@ export function getLevels() {
       subtitle: 'Same road. Basically.',
       speed: L2.speed,
       drift: L2.drift,
+      mountains: L2.mountains,
       segments: [
         { type: 'straight', length: 140, width: L2.roadWidth },
 
         // 1. S-curves on a downhill slope: left, right, left, right
-        { type: 'curve', length: 80, angle: -65 * sharp, grade: g, width: L2.curveWidth },
-        { type: 'curve', length: 115, angle: 110 * sharp, grade: g },
-        { type: 'curve', length: 115, angle: -110 * sharp, grade: g },
-        { type: 'curve', length: 80, angle: 65 * sharp, grade: g },
+        { type: 'curve', length: 80, angle: -65 * sharp, grade: g, width: L2.curveWidth, wave: dip },
+        { type: 'curve', length: 115, angle: 110 * sharp, grade: g, wave: dip },
+        { type: 'curve', length: 115, angle: -110 * sharp, grade: g, wave: dip },
+        { type: 'curve', length: 80, angle: 65 * sharp, grade: g, wave: dip },
 
-        // 2. The waterfall: the road narrows over a canyon and falls in ledges
-        { type: 'slope', length: 60, grade: g * 0.5, width: L2.waterfallWidth, sink: 14 },
+        // 2. The mountain range: a narrow ridge road that dives and climbs, over and over.
+        //    The sharper crests throw the car into the air.
+        { type: 'slope', length: 50, grade: 0, width: L2.rangeWidth, sink: 12 },
         {
-          type: 'drop',
-          steps: L2.dropSteps,
-          stepLength: L2.stepLength,
-          stepHeight: L2.dropHeight,
-          lipHeight: L2.lipHeight,
-          lipLength: L2.lipLength,
-          sink: 16,
+          type: 'hills',
+          sink: 14,
+          legs: [
+            leg(46, -10),
+            leg(50, 14),
+            leg(52, -18),
+            leg(46, 12, 10),
+            leg(44, -13),
+            leg(60, 22, -14),
+            leg(62, -27),
+            leg(50, 17, 10),
+            leg(44, -13),
+            leg(46, 12),
+          ],
         },
-        { type: 'straight', length: 40, sink: 14 },
+        { type: 'straight', length: 40, sink: 12 },
 
         // 3. More S-curves, tighter and narrower
         { type: 'curve', length: 75, angle: 80 * sharp, width: L2.finalCurveWidth, sink: 0 },
-        { type: 'curve', length: 90, angle: -120 * sharp },
-        { type: 'curve', length: 90, angle: 120 * sharp },
+        { type: 'curve', length: 90, angle: -120 * sharp, wave: dip },
+        { type: 'curve', length: 90, angle: 120 * sharp, wave: dip },
         { type: 'curve', length: 75, angle: -80 * sharp },
 
         // 4. Finish

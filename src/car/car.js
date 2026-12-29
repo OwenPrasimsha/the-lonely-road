@@ -10,7 +10,7 @@ const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) 
  */
 export class Car {
   /**
-   * @param {() => ReturnType<import('./carModel.js').createPrimitiveCarModel>} modelFactory
+   * @param {() => ReturnType<import('./carModel.js').createCarModel>} modelFactory
    */
   constructor(modelFactory, config) {
     this.vehicle = new ArcadeVehicle(config.car, config.fail, config.physics.gravity);

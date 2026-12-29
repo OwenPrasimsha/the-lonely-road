@@ -5,8 +5,10 @@ import { PALETTE } from './palette.js';
 import { getLevels } from './levels.js';
 import { buildLevel } from './road/levelBuilder.js';
 import { createSky } from './world/sky.js';
+import { loadModels } from './world/models.js';
+import { createGroundMaterial } from './world/groundMaterial.js';
 import { Car } from './car/car.js';
-import { createPrimitiveCarModel } from './car/carModel.js';
+import { createCarModel } from './car/carModel.js';
 import { ChaseCamera } from './camera/chaseCamera.js';
 import { FixedStepper } from './physics/fixedStep.js';
 import { autopilotSteer } from './physics/autopilot.js';
@@ -30,15 +32,19 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
  *   fading      screen is black/fading, input ignored
  */
 class Game {
-  constructor() {
+  /**
+   * @param {Record<string, THREE.Object3D>} models from loadModels()
+   * @param {THREE.Material} ground from createGroundMaterial()
+   */
+  constructor(models, ground) {
     this.isMobile = window.matchMedia('(pointer: coarse)').matches;
     this.#setupRenderer();
     this.#setupScene();
 
-    this.levels = getLevels().map((def) => buildLevel(def, CONFIG));
+    this.levels = getLevels().map((def) => buildLevel(def, CONFIG, models, ground));
     for (const l of this.levels) this.scene.add(l.group);
 
-    this.car = new Car(createPrimitiveCarModel, CONFIG);
+    this.car = new Car(() => createCarModel(models), CONFIG);
     this.scene.add(this.car.object);
     this.dust = new Dust();
     this.scene.add(this.dust.points);
@@ -100,8 +106,8 @@ class Game {
     this.camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, 1, 0.1, 2000);
 
     this.sunDir = new THREE.Vector3(0.45, 0.16, 1).normalize(); // low sun ahead of the road
-    this.scene.add(new THREE.HemisphereLight(0xffb98a, 0x7a3a26, 1.4));
-    const sun = (this.sun = new THREE.DirectionalLight(0xffc794, 2.6));
+    this.scene.add(new THREE.HemisphereLight(0xb9a5c9, 0x8a6a58, 1.1));
+    const sun = (this.sun = new THREE.DirectionalLight(0xffcfa0, 3.2));
     sun.castShadow = r.shadows;
     const size = this.isMobile ? 1024 : r.shadowMapSize;
     sun.shadow.mapSize.set(size, size);
@@ -118,6 +124,18 @@ class Game {
 
     this.sky = createSky(this.sunDir);
     this.scene.add(this.sky);
+
+    // paint, glass and metal reflect the dusk sky
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const skyOnly = new THREE.Scene();
+    skyOnly.add(createSky(this.sunDir));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(90, 32), new THREE.MeshBasicMaterial({ color: 0x6b4a3a }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -4;
+    skyOnly.add(floor);
+    this.scene.environment = pmrem.fromScene(skyOnly).texture;
+    this.scene.environmentIntensity = 0.75;
+    pmrem.dispose();
   }
 
   #bindControls() {
@@ -291,6 +309,7 @@ class Game {
     this._target ??= { position: new THREE.Vector3() };
     this._target.position.copy(this.car.object.position);
     this._target.yaw = v.velYaw;
+    this._target.grade = v.grounded ? (v.q.grade ?? 0) : 0;
     this._target.speedNorm = Math.min(1, v.speed / CONFIG.level2.speed);
     return this._target;
   }
@@ -350,4 +369,12 @@ class Game {
   }
 }
 
-new Game();
+const startButton = document.querySelector('[data-action="start"]');
+try {
+  new Game(...(await Promise.all([loadModels(), createGroundMaterial()])));
+  startButton.textContent = 'Drive';
+  startButton.disabled = false;
+} catch (err) {
+  console.error(err);
+  startButton.textContent = "Couldn't load. Refresh to retry";
+}

@@ -11,6 +11,7 @@ export class ChaseCamera {
     this.cfg = cfg;
     this.yaw = 0;
     this.y = 0;
+    this.slope = 0; // smoothed road grade, so the view tips over crests and up climbs
     this.trauma = 0;
     this.time = 0;
     this.base = new THREE.Vector3();
@@ -26,6 +27,7 @@ export class ChaseCamera {
   snap(target) {
     this.yaw = target.yaw;
     this.y = target.position.y;
+    this.slope = 0;
     this.#desired(target, this.base);
     this.trauma = 0;
     this.update(0, target, { snap: true });
@@ -57,12 +59,13 @@ export class ChaseCamera {
         this.y += (target.position.y - this.y) * damp(c.heightSharpness, dt);
         this.#desired(target, this.tmp);
         this.base.lerp(this.tmp, dt === 0 ? 1 : damp(c.followSharpness, dt));
-        // never sink below the car (drops would otherwise pull us into a ledge)
+        this.slope += ((target.grade ?? 0) - this.slope) * damp(c.yawSharpness, dt);
+        // never sink below the car (steep climbs would otherwise bury us in the slope)
         this.base.y = Math.max(this.base.y, target.position.y + 1.2);
       }
       const fx = Math.sin(this.yaw);
       const fz = Math.cos(this.yaw);
-      this.look.set(target.position.x + fx * c.lookAhead, target.position.y + c.lookHeight, target.position.z + fz * c.lookAhead);
+      this.look.set(target.position.x + fx * c.lookAhead, target.position.y + c.lookHeight + this.slope * c.lookAhead * 0.7, target.position.z + fz * c.lookAhead);
       if (!follow) this.look.copy(target.position);
     }
 

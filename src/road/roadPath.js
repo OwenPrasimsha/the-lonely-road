@@ -42,27 +42,21 @@ export class RoadPath {
         st.w = startW + (targetW - startW) * smooth(t);
       };
 
-      if (seg.type === 'drop') {
-        const total = seg.steps * seg.stepLength;
+      if (seg.type === 'hills') {
+        const total = seg.legs.reduce((sum, l) => sum + l.length, 0);
         let travelled = 0;
-        for (let k = 0; k < seg.steps; k++) {
+        for (const leg of seg.legs) {
           const base = st.y;
-          const n = Math.ceil(seg.stepLength / STEP);
-          const ds = seg.stepLength / n;
-          const lipStart = seg.stepLength - seg.lipLength;
+          const n = Math.max(1, Math.ceil(leg.length / STEP));
+          const ds = leg.length / n;
+          const turn = -deg(leg.angle ?? 0) / n;
           for (let i = 1; i <= n; i++) {
-            const dist = i * ds;
             travelled += ds;
-            advance(ds, 0);
-            const lip = dist > lipStart ? smooth((dist - lipStart) / seg.lipLength) * seg.lipHeight : 0;
-            st.y = base + lip;
+            advance(ds, turn);
+            st.y = base + leg.rise * (0.5 - 0.5 * Math.cos((Math.PI * i) / n)); // level at both ends
             blend(travelled, total);
             push();
           }
-          // the ledge: a second sample at the same spot, lower down
-          this.samples[this.samples.length - 1].edge = true;
-          st.y = base - seg.stepHeight;
-          push({ ledgeFoot: true });
         }
         return;
       }
@@ -72,9 +66,12 @@ export class RoadPath {
       const ds = len / n;
       const turn = -deg(seg.angle ?? 0) / n; // positive angle = right turn = heading decreases
       const grade = seg.grade ?? 0;
+      const wave = seg.wave;
+      const base = st.y;
       for (let i = 1; i <= n; i++) {
         advance(ds, turn);
-        st.y += grade * ds;
+        st.y = base + grade * ds * i;
+        if (wave) st.y -= wave.depth * (0.5 - 0.5 * Math.cos((2 * Math.PI * wave.count * i) / n));
         blend(i * ds, len);
         push();
       }
@@ -93,6 +90,14 @@ export class RoadPath {
       S[i].grade = ds > 1e-6 ? (S[i].y - S[i - 1].y) / ds : S[i - 1].grade;
     }
     S[0].grade = S[1].grade;
+    // vertical curvature (1/m, negative over a crest), averaged so that a plain
+    // change of grade reads as a soft bend instead of a spike
+    const C = 4;
+    for (let i = 0; i < S.length; i++) {
+      const a = S[Math.max(0, i - C)];
+      const b = S[Math.min(S.length - 1, i + C)];
+      S[i].curvature = (b.grade - a.grade) / (b.s - a.s);
+    }
     const raw = S.map((p) => p.sink);
     const R = 18;
     for (let i = 0; i < S.length; i++) {
@@ -102,7 +107,7 @@ export class RoadPath {
         sum += raw[j];
         cnt++;
       }
-      // never let smoothing lower a raised section (the ledges must stay over the canyon)
+      // never let smoothing lower a raised section (the ridge must stay over the canyon)
       S[i].sink = Math.max(sum / cnt, raw[i] * 0.85);
     }
   }
@@ -137,7 +142,7 @@ export class RoadPath {
 
   /**
    * Project a world XZ position onto the road near sample `hint`.
-   * Fills and returns `out` = { index, s, d, y, grade, width, sink, heading }.
+   * Fills and returns `out` = { index, s, d, y, grade, curvature, width, sink, heading }.
    */
   query(x, z, hint = 0, out = {}) {
     const S = this.samples;
@@ -152,7 +157,7 @@ export class RoadPath {
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const L2 = dx * dx + dz * dz;
-      if (L2 < 1e-8) continue; // ledge (vertical) — not a drivable span
+      if (L2 < 1e-8) continue; // zero-length span
       let t = ((x - a.x) * dx + (z - a.z) * dz) / L2;
       t = t < 0 ? 0 : t > 1 ? 1 : t;
       const px = a.x + dx * t - x;
@@ -179,6 +184,7 @@ export class RoadPath {
     out.y = a.y + (b.y - a.y) * bt;
     out.grade = (b.y - a.y) / L;
     out.width = a.width + (b.width - a.width) * bt;
+    out.curvature = a.curvature + (b.curvature - a.curvature) * bt;
     out.sink = a.sink + (b.sink - a.sink) * bt;
     out.heading = Math.atan2(fx, fz);
     return out;
